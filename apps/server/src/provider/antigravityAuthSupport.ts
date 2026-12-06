@@ -291,6 +291,31 @@ export function antigravityUsageEnvironment(
   };
 }
 
+/**
+ * Environment for reading usage through the OS keyring: the user's real home and
+ * no file-storage overrides, since macOS never writes the token file.
+ */
+export function antigravityKeyringUsageEnvironment(
+  baseEnv: NodeJS.ProcessEnv,
+  caBundlePath: string | undefined,
+) {
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+  }
+  // An inherited SSH marker would push the CLI back onto file storage.
+  delete environment.SSH_CONNECTION;
+  return {
+    ...environment,
+    ...(caBundlePath !== undefined &&
+    baseEnv.SSL_CERT_FILE === undefined &&
+    baseEnv.SSL_CERT_DIR === undefined
+      ? { SSL_CERT_FILE: caBundlePath }
+      : {}),
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  };
+}
+
 class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkError>()(
   "AntigravitySkillLinkError",
   { link: Schema.String, cause: Schema.Defect() },

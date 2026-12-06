@@ -58,6 +58,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly keyring?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -70,13 +71,20 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       "instance-token",
     );
   }
+  const userHome = path.join(root, "user-home");
+  if (input.keyring === true) {
+    yield* fs.makeDirectory(userHome, { recursive: true });
+  }
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment:
+      input.keyring === true
+        ? { PATH: "/usr/bin:/bin", HOME: userHome, EXPECTED_HOME: userHome }
+        : { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -124,6 +132,25 @@ describe("Antigravity usage limits", () => {
             windowDurationMins: 10080,
           },
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("on macOS without a token file, reads usage through the keyring sign-in", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) !== "darwin") return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          keyring: true,
+          script: [
+            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$HOME" = "$EXPECTED_HOME" ] || exit 8`,
+            `[ -z "$SSH_CONNECTION" ] || exit 7`,
+            `[ -z "$AGY_ACP_FORCE_FILE_STORAGE" ] || exit 6`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.length).toBeGreaterThan(0);
       }).pipe(Effect.scoped),
     );
 
